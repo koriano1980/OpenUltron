@@ -55,6 +55,8 @@ class _Blend(ctypes.Structure):
 
 
 def start() -> None:
+    if sys.platform != "win32":
+        return
     """Start the overlay thread once; it shows itself only while Pilot works."""
     global _thread
     if _thread is None or not _thread.is_alive():

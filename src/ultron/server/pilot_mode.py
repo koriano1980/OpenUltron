@@ -13,6 +13,7 @@ Idea credit: Freefall (MIT, github.com/walidboulanouar/freefall).
 from __future__ import annotations
 
 import ctypes
+import sys
 import json
 import logging
 import os
@@ -135,9 +136,23 @@ class _Stop:
         threading.Thread(target=self._watch, daemon=True, name="pilot-esc").start()
 
     def _watch(self) -> None:
-        user32 = ctypes.windll.user32
         presses: list[float] = []
         was_down = False
+        if sys.platform == "darwin":
+            from ultron.server import macos_control
+
+            while not self._done.is_set():
+                down = macos_control.is_escape_pressed()
+                if down and not was_down and time.time() > self.quiet_until:
+                    presses = [t for t in presses if time.time() - t < 1.0] + [time.time()]
+                    if len(presses) >= 2:
+                        self.why = "You pressed Esc twice, so I stopped."
+                was_down = down
+                time.sleep(0.025)
+            return
+        if sys.platform != "win32":
+            return
+        user32 = ctypes.windll.user32
         user32.GetAsyncKeyState(0x1B)  # forget a press from before this run
         while not self._done.is_set():
             # Held now, or tapped since the last look: a busy PC can miss a quick tap.
@@ -164,6 +179,12 @@ class _Stop:
 
 
 def _cursor_pos() -> tuple[int, int]:
+    if sys.platform == "darwin":
+        from ultron.server import macos_control
+
+        return macos_control.cursor_pos()
+    if sys.platform != "win32":
+        return (0, 0)
     pt = (ctypes.c_long * 2)()
     ctypes.windll.user32.GetCursorPos(pt)
     return pt[0], pt[1]

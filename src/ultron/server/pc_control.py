@@ -314,6 +314,17 @@ _APPROVED = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved
 
 
 def _startup_entries() -> list[dict[str, Any]]:
+    if sys.platform == "darwin":
+        agents = Path.home() / "Library" / "LaunchAgents"
+        if not agents.is_dir():
+            return []
+        return [
+            {"name": p.stem, "enabled": p.suffix == ".plist", "scope": "LaunchAgents"}
+            for p in sorted(agents.iterdir())
+            if p.suffix in (".plist", ".disabled")
+        ]
+    if sys.platform != "win32":
+        return []
     import winreg
 
     out = []
@@ -419,7 +430,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "system_status":
-        disk = shutil.disk_usage("C:\\")
+        disk = shutil.disk_usage("C:\\" if sys.platform == "win32" else "/")
         mem = psutil.virtual_memory()
         # ponytail: rank by memory only; timing CPU per process took ~10 s on
         # this laptop. Overall CPU % is still reported.
@@ -499,6 +510,10 @@ def execute(action: str, args: dict[str, Any]) -> str:
         return f"Opened {urlparse(args['url']).hostname}."
 
     if action == "close_app":
+        if sys.platform == "darwin":
+            from ultron.server import macos_control
+
+            return macos_control.close_app(args["name"])
         procs = _match_processes(args["name"])
         for p in procs:
             try:
@@ -526,6 +541,15 @@ def execute(action: str, args: dict[str, Any]) -> str:
         return f"Done. Deleted {deleted} temp files and freed about {freed / 2**20:.0f} MB. Files in use were skipped."
 
     if action == "set_startup":
+        if sys.platform == "darwin":
+            agents = Path.home() / "Library" / "LaunchAgents"
+            target_plist = agents / f"{args['name']}.plist"
+            disabled_plist = agents / f"{args['name']}.disabled"
+            if args["enabled"] and disabled_plist.exists():
+                disabled_plist.rename(target_plist)
+            elif not args["enabled"] and target_plist.exists():
+                target_plist.rename(disabled_plist)
+            return f"{args['name']} will {'now' if args['enabled'] else 'no longer'} start on login."
         import winreg
 
         flag = (b"\x02" if args["enabled"] else b"\x03") + b"\x00" * 11

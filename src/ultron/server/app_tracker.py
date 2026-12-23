@@ -87,6 +87,12 @@ def _db() -> sqlite3.Connection:
 
 def _foreground_app() -> str | None:
     """Friendly name of the foreground app, or None if idle/locked/unknown."""
+    if sys.platform == "darwin":
+        from ultron.server import macos_control
+
+        if macos_control.idle_seconds() > IDLE_LIMIT_S:
+            return None
+        return macos_control.frontmost_app()
     import ctypes
     import ctypes.wintypes as w
 
@@ -138,7 +144,7 @@ def start() -> None:
     """Start the background sampler once (Windows only)."""
     global _started
     with _lock:
-        if _started or sys.platform != "win32":
+        if _started or sys.platform not in ("win32", "darwin"):
             return
         _started = True
     threading.Thread(target=_loop, name="ultron-app-tracker", daemon=True).start()

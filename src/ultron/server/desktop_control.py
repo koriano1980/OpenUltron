@@ -14,6 +14,7 @@ Password fields (flagged by Windows itself) are never typed into.
 from __future__ import annotations
 
 import ctypes
+import sys
 import ctypes.wintypes as w
 import functools
 import math
@@ -250,8 +251,8 @@ _VK = {
 }
 _VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
 
-_user32 = ctypes.windll.user32
-_kernel32 = ctypes.windll.kernel32
+_user32 = ctypes.windll.user32 if sys.platform == "win32" else None
+_kernel32 = ctypes.windll.kernel32 if sys.platform == "win32" else None
 
 
 # -- real input --------------------------------------------------------------------
@@ -297,6 +298,12 @@ def HALT() -> bool:
 
 def press(combo: str) -> None:
     """Press e.g. 'f12', 'ctrl+shift+i' with real key events."""
+    if sys.platform == "darwin":
+        if not HALT():
+            from ultron.server import macos_control
+
+            macos_control.press_combo(combo)
+        return
     keys = [k.strip().lower() for k in combo.split("+") if k.strip()]
     vks = []
     for k in keys:
@@ -364,6 +371,13 @@ def _glide(x: int, y: int) -> None:
 
 def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> None:
     """Move the real mouse to screen point (x, y) and click."""
+    if sys.platform == "darwin":
+        if not HALT():
+            from ultron.server import macos_control
+
+            CURSOR.update(x=x, y=y, state="click", click_t=time.time())
+            macos_control.click_at(int(x), int(y), double=double, right=right)
+        return
     down, up = (0x0008, 0x0010) if right else (0x0002, 0x0004)
     if GLIDE:
         _glide(int(x), int(y))
@@ -380,6 +394,12 @@ def click_at(x: int, y: int, *, double: bool = False, right: bool = False) -> No
 
 def scroll(x: int, y: int, direction: str, steps: int) -> None:
     """Turn the real mouse wheel at screen point (x, y)."""
+    if sys.platform == "darwin":
+        if not HALT():
+            from ultron.server import macos_control
+
+            macos_control.scroll(int(x), int(y), direction, steps)
+        return
     flag = 0x0800 if direction in ("up", "down") else 0x1000
     notch = 120 if direction in ("up", "right") else -120
     _user32.SetCursorPos(int(x), int(y))
@@ -393,6 +413,12 @@ def scroll(x: int, y: int, direction: str, steps: int) -> None:
 
 def drag(start: tuple[int, int], end: tuple[int, int]) -> None:
     """Hold the left button from *start* to *end*. The button is always let go."""
+    if sys.platform == "darwin":
+        if not HALT():
+            from ultron.server import macos_control
+
+            macos_control.drag(start, end)
+        return
     _user32.SetCursorPos(int(start[0]), int(start[1]))
     time.sleep(0.1)
     _user32.mouse_event(0x0002, 0, 0, 0, 0)
@@ -413,6 +439,12 @@ def drag(start: tuple[int, int], end: tuple[int, int]) -> None:
 def type_text(text: str, newline: str = "enter") -> None:
     """Type any Unicode text with real key events (no clipboard involved).
     *newline* is the key a line break becomes: shift+enter where Enter would send."""
+    if sys.platform == "darwin":
+        if not HALT():
+            from ultron.server import macos_control
+
+            macos_control.type_text(text, newline=newline)
+        return
 
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [
@@ -516,6 +548,10 @@ _BROWSERS = {"msedge", "chrome", "firefox", "brave", "opera", "vivaldi"}
 def switch_to_tab(site: str) -> bool:
     """Bring forward a browser tab already showing *site* ("github.com" -> a tab named
     "... GitHub"); False if none. ponytail: matches the tab title, not its URL."""
+    if sys.platform == "darwin":
+        from ultron.server import macos_control
+
+        return macos_control.switch_browser_tab(site)
     name = site.lower().removeprefix("www.").split(".")[0]
     if len(name) < 3:
         return False
@@ -1115,7 +1151,96 @@ def _enter_sends(win: Any) -> str:
     return f"the “{send[:40]}” button" if send else ""
 
 
+def _run_macos(name: str, args: dict[str, Any], said: str) -> Any:
+    from ultron.server import macos_control
+
+    app = str(args.get("app", "") or "")
+    if app:
+        macos_control.focus_app(app)
+        time.sleep(0.15)
+    target_app = app or (macos_control.frontmost_app() or "Active App")
+
+    if name == "desktop_keys":
+        combo = str(args.get("keys", "")).strip().lower().replace(" ", "")
+        if _risky_combo(combo):
+            return {
+                "confirm": f"Voy a presionar {combo} en {target_app}. Eso puede cerrar o borrar algo. Di sí para confirmar o cancelar.",
+                "action": "keys",
+                "args": {"keys": combo, "app": app},
+            }
+        macos_control.press_combo(combo)
+        return f"Pressed {combo} in {target_app}."
+
+    if name == "desktop_elements":
+        elems = macos_control.list_ui_elements(app, limit=80)
+        items = [f"#{i} {e['role']} {e['name'][:60]}" for i, e in enumerate(elems, 1)]
+        return {"page": {"window": target_app, "elements": items}}
+
+    if name == "desktop_click":
+        elems = macos_control.list_ui_elements(app, limit=80)
+        hit = None
+        if args.get("id") is not None:
+            idx = int(args["id"]) - 1
+            if 0 <= idx < len(elems):
+                hit = elems[idx]
+        else:
+            want = str(args.get("name", "")).strip().lower()
+            hit = next((e for e in elems if want and want in e["name"].lower()), None)
+        if hit is None:
+            return f"Couldn't find element in {target_app}. Try desktop_elements or desktop_point."
+        if _RISKY.search(hit["name"]):
+            return {
+                "confirm": f"Voy a hacer clic en “{hit['name']}” en {target_app}. Di sí para confirmar o cancelar.",
+                "action": "click",
+                "args": {"at": [hit["x"], hit["y"]], "app": app, "double": bool(args.get("double")), "right": bool(args.get("right")), "name": hit["name"]},
+            }
+        click_at(hit["x"], hit["y"], double=bool(args.get("double")), right=bool(args.get("right")))
+        return f"Clicked {hit['name']} in {target_app}."
+
+    if name == "desktop_point":
+        x, y = args.get("x"), args.get("y")
+        if x is not None and y is not None:
+            click_at(int(x), int(y), double=bool(args.get("double")), right=bool(args.get("right")))
+            return f"Clicked at ({x}, {y}) in {target_app}."
+        shot = macos_control.capture_screen(window_only=bool(app))
+        if shot is None:
+            return "Could not capture screen for desktop_point."
+        try:
+            lines = macos_control.vision_ocr(shot) or []
+        finally:
+            shot.unlink(missing_ok=True)
+        hits = screen_text.find(lines, str(args.get("target", "")))
+        if not hits:
+            return f"Could not find '{args.get('target', '')}' on screen."
+        hx, hy, _line = hits[0]
+        click_at(hx, hy, double=bool(args.get("double")), right=bool(args.get("right")))
+        return f"Clicked '{args.get('target', '')}' at ({hx}, {hy})."
+
+    if name == "desktop_scroll":
+        sx, sy, sw, sh = macos_control.get_screen_bounds()
+        scroll(sx + sw // 2, sy + sh // 2, str(args.get("direction", "down")), int(args.get("steps", 4)))
+        return f"Scrolled {args.get('direction', 'down')} in {target_app}."
+
+    if name == "desktop_drag":
+        s_pt = (int(args.get("start_x", 0)), int(args.get("start_y", 0)))
+        e_pt = (int(args.get("end_x", 0)), int(args.get("end_y", 0)))
+        drag(s_pt, e_pt)
+        return f"Dragged from {s_pt} to {e_pt}."
+
+    if name == "desktop_type":
+        text = str(args.get("text", ""))[:2000]
+        field = str(args.get("field", "") or "").strip()
+        if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+            return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
+        type_text(text)
+        return f"Typed into {field or target_app}."
+
+    return f"Unknown desktop tool {name}"
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
+    if sys.platform == "darwin":
+        return _run_macos(name, args, said)
     import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
@@ -1254,6 +1379,20 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
 
 def execute(action: str, args: dict[str, Any]) -> str:
+    if sys.platform == "darwin":
+        from ultron.server import macos_control
+
+        if args.get("app"):
+            macos_control.focus_app(str(args["app"]))
+            time.sleep(0.15)
+        if action == "keys":
+            press(str(args.get("keys", "")))
+            return f"Pressed {args.get('keys', '')}."
+        if action == "click" and args.get("at"):
+            ax, ay = args["at"]
+            click_at(int(ax), int(ay), double=bool(args.get("double")), right=bool(args.get("right")))
+            return f"Clicked {args.get('name', 'target')}."
+        return f"Executed macOS desktop action: {action}."
     import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():

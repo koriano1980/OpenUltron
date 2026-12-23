@@ -441,9 +441,20 @@ def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, 
 
 
 def read_screen(question: str) -> str:
-    from PIL import ImageGrab
+    from PIL import Image, ImageGrab
 
-    img = ImageGrab.grab()
+    if sys.platform == "darwin":
+        from ultron.server import macos_control
+
+        shot = macos_control.capture_screen()
+        if shot is None:
+            return "Could not capture macOS screen. Check Screen Recording permission."
+        try:
+            img = Image.open(shot).copy()
+        finally:
+            shot.unlink(missing_ok=True)
+    else:
+        img = ImageGrab.grab()
     # ponytail: 896 px reads ~5 s warm on a GTX 1650 (1280 px: ~9 s); first use adds model load time.
     img.thumbnail((896, 896))
     buf = io.BytesIO()
@@ -755,6 +766,26 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "media_control":
         action = str(args.get("action", "")).lower().replace(" ", "_").replace("-", "_")
+        if sys.platform == "darwin":
+            from ultron.server import macos_control
+
+            if action == "set_volume":
+                return macos_control.set_volume(int(args.get("level") or 0))
+            if action == "volume_up":
+                return macos_control.adjust_volume(10)
+            if action == "volume_down":
+                return macos_control.adjust_volume(-10)
+            if action == "mute":
+                return macos_control.set_mute(None)
+            if action in ("play_pause", "next", "previous", "stop"):
+                cmd_map = {
+                    "play_pause": 'tell application "Music" to playpause',
+                    "next": 'tell application "Music" to next track',
+                    "previous": 'tell application "Music" to previous track',
+                    "stop": 'tell application "Music" to stop',
+                }
+                macos_control._osascript(cmd_map[action])
+                return f"Done: {action.replace('_', ' ')}."
         if action == "set_volume":
             level = max(0, min(int(args.get("level") or 0), 100))
             _tap(_VK["volume_down"], 50)  # to 0, then up in 2% steps
@@ -770,6 +801,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "set_brightness":
         level = max(0, min(int(args.get("level") or 0), 100))
+        if sys.platform == "darwin":
+            from ultron.server import macos_control
+
+            return macos_control.set_brightness(level)
         r = subprocess.run(
             [
                 "powershell",
@@ -851,6 +886,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return _untrusted("the clipboard", text or "(the clipboard has no text)")
 
     if name == "lock_pc":
+        if sys.platform == "darwin":
+            from ultron.server import macos_control
+
+            return macos_control.lock_screen()
         ctypes.windll.user32.LockWorkStation()
         return "PC locked."
 
@@ -885,6 +924,14 @@ def execute(action: str, args: dict[str, Any]) -> str:
         shutil.move(str(src), str(dest))
         return f"Moved {src.name} to {args['to']}."
     if action == "power":
+        if sys.platform == "darwin":
+            mac_cmds = {
+                "sleep": ["pmset", "sleepnow"],
+                "restart": ["osascript", "-e", 'tell application "System Events" to restart'],
+                "shut down": ["osascript", "-e", 'tell application "System Events" to shut down'],
+            }
+            subprocess.Popen(mac_cmds[args["action"]])
+            return f"Okay, {args['action']} now."
         cmd = {
             "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
             "restart": ["shutdown", "/r", "/t", "5"],

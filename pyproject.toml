@@ -66,6 +66,25 @@ dev = [
     "pre-commit>=3.0",
 ]
 inference-mlx = ["mlx-lm>=0.31.1; sys_platform == 'darwin'"]
+macos = [
+    "fastapi>=0.110",
+    "uvicorn>=0.30",
+    "pydantic>=2.0",
+    "python-multipart>=0.0.9",
+    "faster-whisper>=1.0",
+    "av>=11,<19",
+    "edge-tts>=6.1",
+    "scipy>=1.13",
+    "sounddevice>=0.5",
+    "soundfile>=0.12",
+    "Pillow>=10.3",
+    "numpy>=1.24",
+    "pyobjc-core>=10.3; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10.3; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.3; sys_platform == 'darwin'",
+    "pyobjc-framework-Vision>=10.3; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10.3; sys_platform == 'darwin'",
+]
 # 0.32 fixes the 0.31 security advisories while retaining the PyTorch 2.13 stack.
 inference-vllm = ["vllm>=0.32.0"]
 inference-cloud = [

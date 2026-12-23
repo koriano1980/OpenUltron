@@ -519,8 +519,8 @@ def _env_disabled(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def desktop_control_enabled() -> bool:  # Windows only (UI Automation)
-    return sys.platform == "win32" and not _env_disabled(
+def desktop_control_enabled() -> bool:  # Windows (UI Automation) + macOS (Quartz/AXUIElement)
+    return sys.platform in ("win32", "darwin") and not _env_disabled(
         "ULTRON_DISABLE_DESKTOP_CONTROL"
     )
 
@@ -562,6 +562,10 @@ def _modules() -> tuple[Any, ...]:
         from ultron.server import desktop_control
 
         modules.insert(2, desktop_control)
+    if sys.platform == "darwin":
+        from ultron.server import macos_control
+
+        modules.insert(2, macos_control)
     if _bugbounty_enabled():
         from ultron.server import bugbounty
 
@@ -2406,7 +2410,47 @@ def machine_stats(sample: float | None = None) -> dict[str, Any]:
             }
         except (OSError, IndexError, ValueError, subprocess.SubprocessError):
             pass
+    if sys.platform == "darwin":
+        try:
+            from ultron.server import macos_control
+
+            mac = macos_control.system_telemetry()
+            if "chip" in mac:
+                out["chip"] = mac["chip"]
+            if "battery_pct" in mac:
+                out["battery_pct"] = mac["battery_pct"]
+                out["battery_state"] = mac.get("battery_state", "")
+        except Exception:
+            pass
     return out
+
+
+@ultron_router.get("/v1/ultron/macos/status")
+def ultron_macos_status(request: Request) -> dict[str, Any]:
+    """macOS permissions, telemetry, and active apps for OpenUltronMac.app."""
+    _check(request)
+    from ultron.server import macos_control
+
+    return {
+        "permissions": macos_control.check_permissions(),
+        "telemetry": macos_control.system_telemetry(),
+        "running_apps": macos_control.list_running_apps()[:25],
+    }
+
+
+@ultron_router.post("/v1/ultron/macos/action")
+def ultron_macos_action(body: dict[str, Any], request: Request) -> dict[str, Any]:
+    """Execute a direct macOS machine control action from OpenUltronMac.app."""
+    _check(request, json_body=True)
+    from ultron.server import macos_control
+
+    tool = str(body.get("tool") or "mac_system")
+    args = body.get("args") if isinstance(body.get("args"), dict) else {}
+    confirmed = bool(body.get("confirmed", False))
+    if confirmed and body.get("action"):
+        return {"result": macos_control.execute(str(body["action"]), args)}
+    res = macos_control.run(tool, args, str(body.get("said") or ""))
+    return {"result": res}
 
 
 @ultron_router.get("/v1/ultron/stats")

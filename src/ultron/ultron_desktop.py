@@ -320,6 +320,25 @@ def stop_services() -> None:
 
 
 def set_autostart(on: bool) -> None:
+    if sys.platform == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / "com.openultron.desktop.plist"
+        if on:
+            plist.parent.mkdir(parents=True, exist_ok=True)
+            exe = sys.executable
+            plist.write_text(
+                f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.openultron.desktop</string>
+  <key>ProgramArguments</key><array><string>{exe}</string><string>-m</string><string>ultron.ultron_desktop</string></array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+""",
+                encoding="utf-8",
+            )
+        else:
+            plist.unlink(missing_ok=True)
+        return
     import winreg
 
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -336,6 +355,8 @@ def set_autostart(on: bool) -> None:
 
 
 def autostart_on() -> bool:
+    if sys.platform == "darwin":
+        return (Path.home() / "Library" / "LaunchAgents" / "com.openultron.desktop.plist").exists()
     import winreg
 
     try:
@@ -839,6 +860,8 @@ EDGE = next(
 
 
 def _hud_window() -> int:
+    if sys.platform != "win32":
+        return 0
     """The open HUD app window (Edge, titled just "Ultron"), or 0."""
     from ctypes import wintypes
 
@@ -875,6 +898,8 @@ def _focus_hud() -> bool:
 
 
 def _acquire_hud_launch_guard() -> int | None:
+    if sys.platform != "win32":
+        return 1
     """Acquire an in-process lock and Windows named mutex so only one HUD launch runs at once."""
     if not _HUD_LAUNCH_LOCK.acquire(blocking=False):
         return None
@@ -891,6 +916,8 @@ def _acquire_hud_launch_guard() -> int | None:
 
 
 def _release_hud_launch_guard(handle: int) -> None:
+    if sys.platform != "win32":
+        return
     try:
         if sys.platform == "win32" and handle:
             ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(handle)

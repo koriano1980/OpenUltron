@@ -18,6 +18,7 @@ import numpy as np
 from ultron import languages
 
 VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
+SPANISH_VOICE = os.environ.get("ULTRON_ES_VOICE", "es-MX-JorgeNeural")
 PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
@@ -26,6 +27,39 @@ HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", languages.get("hi")["tts_voic
 # way, and the Hindi voice reads it far better (Whisper check: 0.97 vs 0.78 match).
 # ponytail: a word list, not a language model; grow it from what Ultron actually says.
 _HINGLISH = set(languages.get("hi")["latin_words"])
+
+
+def is_spanish(text: str) -> bool:
+    """Detect Spanish text so Ultron speaks naturally in Spanish."""
+    if re.search(r"[áéíóúüñ¿¡]", text.lower()):
+        return True
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    es_markers = {"hola", "gracias", "como", "esta", "estoy", "para", "porque", "quiero", "abrir", "cerrar", "pantalla", "volumen", "brillo", "listo", "confirmar", "cancelar", "sistema"}
+    return len(words & es_markers) >= 2
+
+
+def synth_macos_say(text: str) -> tuple[np.ndarray, int]:
+    """Offline macOS native TTS fallback using `say` (works without internet)."""
+    import shutil
+    import subprocess
+    import tempfile
+    import soundfile as sf
+
+    say_bin = shutil.which("say")
+    if not say_bin:
+        raise RuntimeError("macOS 'say' command not found")
+    voice_name = os.environ.get("ULTRON_MACOS_VOICE", "Paulina" if is_spanish(text) else "Daniel")
+    with tempfile.NamedTemporaryFile(suffix=".aiff", delete=False) as f:
+        out_path = f.name
+    try:
+        subprocess.run([say_bin, "-v", voice_name, "-o", out_path, text], check=True, timeout=30)
+        data, sr = sf.read(out_path, dtype="float32")
+        return fx(data, sr), sr
+    finally:
+        try:
+            os.remove(out_path)
+        except OSError:
+            pass
 
 
 def is_hindi(text: str) -> bool:
@@ -82,11 +116,22 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
     import edge_tts
     import soundfile as sf
 
+    import sys
+
+    if sys.platform == "darwin" and os.environ.get("ULTRON_PRIVATE_VOICE", "").strip().lower() in ("1", "true", "yes"):
+        return synth_macos_say(text)
+
+    chosen = (
+        HINDI_VOICE
+        if is_hindi(text)
+        else (SPANISH_VOICE if is_spanish(text) and not voice else (voice or VOICE))
+    )
+
     async def grab() -> bytes:
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if is_hindi(text) else voice or VOICE,
+            chosen,
             rate=RATE,
             pitch=PITCH,
         ).stream():
@@ -94,8 +139,13 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
                 buf += chunk["data"]
         return buf
 
-    data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
-    return fx(data, sr), sr
+    try:
+        data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
+        return fx(data, sr), sr
+    except Exception:
+        if sys.platform == "darwin":
+            return synth_macos_say(text)
+        raise
 
 
 def wav_bytes(
