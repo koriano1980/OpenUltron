@@ -18,8 +18,18 @@ enum MainTab: String, CaseIterable, Identifiable {
 
 struct MainDashboardView: View {
     @ObservedObject var manager: UltronAppManager
-    @State private var selectedTab: MainTab = .command
-    @State private var inputText: String = ""
+    // Stored State values (not the @State macro) so the app also builds with the
+    // Command Line Tools alone, which do not ship the SwiftUI macro plugin.
+    private var selectedTabState = State(wrappedValue: MainTab.command)
+    private var selectedTab: MainTab {
+        get { selectedTabState.wrappedValue }
+        nonmutating set { selectedTabState.wrappedValue = newValue }
+    }
+    private var inputTextState = State(wrappedValue: "")
+    private var inputText: String {
+        get { inputTextState.wrappedValue }
+        nonmutating set { inputTextState.wrappedValue = newValue }
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -233,7 +243,7 @@ struct MainDashboardView: View {
                 .buttonStyle(.plain)
                 .help("Hablar con Ultron")
 
-                TextField("Escribe o dicta un comando para tu Mac (ej. 'Abre Safari y pon Modo Oscuro')...", text: $inputText)
+                TextField("Escribe o dicta un comando para tu Mac (ej. 'Abre Safari y pon Modo Oscuro')...", text: inputTextState.projectedValue)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 14))
                     .onSubmit {

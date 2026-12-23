@@ -43,8 +43,18 @@ final class FloatingOrbWindowController: NSObject {
 
 struct FloatingOrbView: View {
     @ObservedObject var manager: UltronAppManager
-    @State private var pulse = false
-    @State private var spin = false
+    // Stored State values (not the @State macro) so the app also builds with the
+    // Command Line Tools alone, which do not ship the SwiftUI macro plugin.
+    private var pulseState = State(wrappedValue: false)
+    private var pulse: Bool {
+        get { pulseState.wrappedValue }
+        nonmutating set { pulseState.wrappedValue = newValue }
+    }
+    private var spinState = State(wrappedValue: false)
+    private var spin: Bool {
+        get { spinState.wrappedValue }
+        nonmutating set { spinState.wrappedValue = newValue }
+    }
 
     var body: some View {
         VStack(spacing: 8) {

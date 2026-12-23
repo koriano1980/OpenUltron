@@ -2,8 +2,18 @@ import SwiftUI
 
 struct PilotControlView: View {
     @ObservedObject var manager: UltronAppManager
-    @State private var shortcutName: String = ""
-    @State private var volumeLevel: Double = 60
+    // Stored State values (not the @State macro) so the app also builds with the
+    // Command Line Tools alone, which do not ship the SwiftUI macro plugin.
+    private var shortcutNameState = State(wrappedValue: "")
+    private var shortcutName: String {
+        get { shortcutNameState.wrappedValue }
+        nonmutating set { shortcutNameState.wrappedValue = newValue }
+    }
+    private var volumeLevelState = State(wrappedValue: 60.0)
+    private var volumeLevel: Double {
+        get { volumeLevelState.wrappedValue }
+        nonmutating set { volumeLevelState.wrappedValue = newValue }
+    }
 
     var body: some View {
         ScrollView {
@@ -118,7 +128,7 @@ struct PilotControlView: View {
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(.white)
                             .frame(width: 115, alignment: .leading)
-                        Slider(value: $volumeLevel, in: 0...100, step: 5)
+                        Slider(value: volumeLevelState.projectedValue, in: 0...100, step: 5)
                         Button("Aplicar") {
                             manager.runMacAction(tool: "mac_system", args: ["setting": "volume", "level": Int(volumeLevel)])
                         }
@@ -155,7 +165,7 @@ struct PilotControlView: View {
                     }
 
                     HStack(spacing: 10) {
-                        TextField("Nombre del Atajo de macOS (ej. Modo Trabajo)", text: $shortcutName)
+                        TextField("Nombre del Atajo de macOS (ej. Modo Trabajo)", text: shortcutNameState.projectedValue)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 14))
                         Button("Ejecutar Atajo") {
